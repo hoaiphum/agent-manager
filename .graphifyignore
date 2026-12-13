@@ -1,0 +1,20 @@
+# Generated output and local build/install caches
+graphify-out/
+target/
+dist/
+__pycache__/
+.venv/
+.native-build/
+.demo-backup/
+node_modules/
+# Never index Codex sessions, account backups or local credentials
+.codex/
+accounts_vault/
+auth.json
+*.amv
+.env
+.env.*
+credentials*.json
+secrets/
+*.pem
+*.key

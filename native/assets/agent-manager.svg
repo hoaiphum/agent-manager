@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Agent Manager">
+  <title>Agent Manager</title>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#2057b4"/>
+  <path fill="#f6f9ff" d="M13 48 27 16h10l14 32H40.5l-8.5-21L23.5 48z"/>
+  <path fill="#9dd6ff" d="M26 39h12l3.3 8H22.7z"/>
+</svg>

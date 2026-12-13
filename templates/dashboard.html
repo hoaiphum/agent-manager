@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="agent-manager-token" content="{{ csrf_token }}">
+  <meta name="color-scheme" content="light dark">
+  <title>Hạn mức Codex · Agent Manager</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/dashboard.css">
+  <script src="/static/dashboard.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6M4 20v-6h6M5 9a7.6 7.6 0 0 1 13-2l2 3M4 14l2 3a7.6 7.6 0 0 0 13-2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5V12l3.5 2"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4m8-4v4M4 10h16M8 14h1m3 0h1m3 0h.1M8 17.5h1m3 0h1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><path d="M20.5 14.1A9 9 0 0 1 9.9 3.5a9 9 0 1 0 10.6 10.6Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-mask" viewBox="0 0 24 24"><path d="m3 3 18 18M6.4 6.5A18 18 0 0 0 2 12q7.1 10.6 15.4 5.5M10 4.8q6-1.2 12 7.2l-2 2.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6h16m-11 0V3h6v3M6 6l1 14h10l1-14m-8 4v6m4-6v6"/></symbol>
+    <symbol id="i-switch" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5m0 4v.2"/></symbol>
+    <symbol id="i-accounts" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0m0-16a4 4 0 0 1 0 8m2 2a6 6 0 0 1 4 6"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M3 6h12M3 12h9M3 18h5M18 9v11m-3-3 3 3 3-3"/></symbol>
+    <symbol id="i-local" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8M7 8l2.5 2.5L7 13m5 0h3"/></symbol>
+  </svg>
+  <header>
+    <div class="shell bar">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10"/><path d="m7 24 6-12h5l-6 12zm9 0 6-12h5l-6 12z"/><circle cx="27" cy="22" r="2.5"/></svg>
+        Agent Manager
+      </div>
+      <div class="tools">
+        <button class="plain" id="privacy" aria-pressed="false" aria-label="Che thông tin tài khoản"></button>
+        <button class="plain icon-only" id="theme" aria-label="Đổi giao diện"></button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="title-row">
+      <h1>Hạn mức Codex</h1>
+      <div class="sync">
+        <span id="stamp" role="status">Đang tải…</span>
+        <button class="plain" id="refresh" aria-label="Làm mới hạn mức" title="Làm mới hạn mức">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Làm mới</span>
+        </button>
+      </div>
+      <button class="primary" id="add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Thêm tài khoản</button>
+    </div>
+    <div id="feedback" class="notice" role="status" hidden></div>
+    <div id="alert" class="notice warning" role="alert" hidden></div>
+    <div id="warnings" class="notice warning" role="status" hidden></div>
+    <noscript>Hãy bật JavaScript để xem hạn mức và quản lý tài khoản.</noscript>
+    <section id="active" aria-label="Tài khoản đang dùng">
+      <div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
+    </section>
+    <section id="saved" aria-labelledby="list-title" hidden>
+      <div class="list-head">
+        <h2><span id="list-title">Tài khoản khác</span><span id="count"></span></h2>
+        <div class="filters" id="filters">
+          <label class="field search">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="search" type="search" autocomplete="off" aria-label="Tìm tài khoản" placeholder="Tìm theo email hoặc gói">
+          </label>
+          <label class="field">
+            <select id="filter" aria-label="Lọc theo trạng thái">
+              <option value="all">Tất cả</option>
+              <option value="low">Còn ít (≤ 20%)</option>
+              <option value="errors">Cần kiểm tra</option>
+            </select>
+            <svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg>
+          </label>
+          <label class="field">
+            <svg class="icon" aria-hidden="true"><use href="#i-sort"/></svg>
+            <select id="sort" aria-label="Sắp xếp tài khoản">
+              <option value="name">Tên A đến Z</option>
+              <option value="5h">Còn nhiều nhất: 5 giờ</option>
+              <option value="7d">Còn nhiều nhất: 7 ngày</option>
+            </select>
+            <svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg>
+          </label>
+        </div>
+      </div>
+      <div class="ledger">
+        <div class="ledger-head" aria-hidden="true"><span>Tài khoản</span><span>Còn lại · 5 giờ</span><span>Còn lại · 7 ngày</span><span></span></div>
+        <ul id="rows" aria-label="Danh sách tài khoản"></ul>
+        <div id="empty" class="empty" hidden></div>
+      </div>
+    </section>
+    <footer><svg class="icon" aria-hidden="true"><use href="#i-local"/></svg>Chạy trên máy này<span id="hostname"></span></footer>
+  </main>
+  <dialog id="dialog" aria-labelledby="prompt" aria-describedby="description">
+    <div class="dialog-head"><h2 id="prompt"></h2><button class="plain icon-only" id="close" aria-label="Đóng"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <p id="description"></p>
+    <div id="extra"></div>
+    <div class="actions" id="actions"></div>
+  </dialog>
+</body>
+</html>
+
