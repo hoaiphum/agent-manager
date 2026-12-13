@@ -10,10 +10,14 @@ use windows_sys::{
 
 const RUN: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const NAME: *const u16 = w!("AgentManager.Desktop");
+pub const TRAY_ARG: &str = "--startup";
 
 fn command(path: &OsStr) -> io::Result<Vec<u16>> {
     let file: Vec<_> = path.encode_wide().collect();
-    if file.is_empty() || file.len() > 258 || file.iter().any(|&c| c == 0 || c == 34) {
+    if file.is_empty()
+        || file.len() > 260 - 3 - TRAY_ARG.len()
+        || file.iter().any(|&c| c == 0 || c == 34)
+    {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Đường dẫn Agent Manager không hợp lệ hoặc quá dài.",
@@ -21,7 +25,9 @@ fn command(path: &OsStr) -> io::Result<Vec<u16>> {
     }
     let mut line = vec![34];
     line.extend(file);
-    line.extend([34, 0]);
+    line.extend([34, 32]);
+    line.extend(TRAY_ARG.encode_utf16());
+    line.push(0);
     Ok(line)
 }
 
@@ -129,7 +135,7 @@ mod tests {
         assert_eq!(line.last(), Some(&0));
         assert_eq!(
             String::from_utf16(&line[..line.len() - 1]).unwrap(),
-            format!("\"{raw}\"")
+            format!("\"{raw}\" {TRAY_ARG}")
         );
         assert!(command(OsStr::new("not\"valid")).is_err());
         assert!(command(OsStr::new(&"a".repeat(259))).is_err());

@@ -2,19 +2,91 @@
 //! buttons (owner-drawn), dialogs and keyboard routing remain Win32 controls.
 use super::*;
 
-const PAGE: u32 = 0xf4f7fb;
-const INK: u32 = 0x172843;
-const MUTED: u32 = 0x50617a;
 const ACCENT: u32 = 0x2057b4;
-const HERO: u32 = 0x173b73;
 const WHITE: u32 = 0xffffff;
+const TRACK: u32 = 0x456595;
+const REMAINING: u32 = 0x9dccff;
+const SECONDARY: u32 = 0xd1dff8;
 
-const EDGE: u32 = 0x7b8da8;
-fn rgb(hex: u32) -> u32 {
+pub(super) struct Palette {
+    page: u32,
+    pub panel: u32,
+    pub ink: u32,
+    muted: u32,
+    edge: u32,
+    line: u32,
+    hero: u32,
+    info: u32,
+    warning: u32,
+    error: u32,
+    selected: u32,
+    focus: u32,
+    inactive: u32,
+    heading: u32,
+    hover: u32,
+    press: u32,
+    primary: u32,
+    primary_hover: u32,
+    primary_press: u32,
+}
+const LIGHT: Palette = Palette {
+    page: 0xf4f7fb,
+    panel: WHITE,
+    ink: 0x172843,
+    muted: 0x50617a,
+    edge: 0x7b8da8,
+    line: 0xdce4ef,
+    hero: 0x173b73,
+    info: 0x184da1,
+    warning: 0x89410a,
+    error: 0xa52b28,
+    selected: 0xe2edff,
+    focus: ACCENT,
+    inactive: 0xeaf0f7,
+    heading: 0xf5f8fd,
+    hover: 0xe8f0ff,
+    press: 0xd6e5fb,
+    primary: ACCENT,
+    primary_hover: 0x17499d,
+    primary_press: 0x153d80,
+};
+const DARK: Palette = Palette {
+    page: 0x0e1624,
+    panel: 0x162234,
+    ink: 0xeff5ff,
+    muted: 0xb4c4da,
+    edge: 0x758ba8,
+    line: 0x32435a,
+    hero: 0x173663,
+    info: 0xa0caff,
+    warning: 0xffca83,
+    error: 0xffb2af,
+    selected: 0x25466f,
+    focus: 0x8cbfff,
+    inactive: 0x202e42,
+    heading: 0x1e2e45,
+    hover: 0x253c58,
+    press: 0x30517a,
+    primary: 0x2865cb,
+    primary_hover: 0x1e5cbf,
+    primary_press: 0x194892,
+};
+pub(super) fn palette(dark: bool) -> &'static Palette {
+    if dark {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
+pub(super) fn rgb(hex: u32) -> u32 {
     (hex & 0xff) << 16 | (hex & 0xff00) | (hex >> 16)
 }
 
-pub unsafe fn font(dpi: i32, size: i32, weight: i32) -> HFONT {
+const TEXT_FACE: &str = "Segoe UI Variable Text";
+const DISPLAY_FACE: &str = "Segoe UI Variable Display";
+const FALLBACK: &str = "Segoe UI";
+unsafe fn create_font(name: &str, dpi: i32, size: i32, weight: i32) -> HFONT {
     CreateFontW(
         -scale(size, dpi),
         0,
@@ -29,8 +101,68 @@ pub unsafe fn font(dpi: i32, size: i32, weight: i32) -> HFONT {
         0,
         CLEARTYPE_NATURAL_QUALITY,
         0,
-        w!("Segoe UI"),
+        wide(name).as_ptr(),
     )
+}
+// CreateFontW succeeds even for nonexistent faces (GDI may silently select
+// Arial). Verify the actual mapped family and Vietnamese coverage once.
+unsafe fn face_supported(name: &str) -> bool {
+    let dc = CreateCompatibleDC(null_mut());
+    if dc.is_null() {
+        return false;
+    }
+    let f = create_font(name, 96, 16, 400);
+    if f.is_null() {
+        DeleteDC(dc);
+        return false;
+    }
+    let prev = SelectObject(dc, f);
+    let mut family = [0u16; 64];
+    GetTextFaceW(dc, family.len() as i32, family.as_mut_ptr());
+    let actual = String::from_utf16_lossy(
+        &family[..family.iter().position(|&x| x == 0).unwrap_or(family.len())],
+    );
+    let sample: Vec<_> = "Đăng nhập · Ẩn dữ liệu · Tài khoản mới · Ếểễệởừựỳỹ…"
+        .encode_utf16()
+        .collect();
+    let mut indices = vec![u16::MAX; sample.len()];
+    let count = GetGlyphIndicesW(
+        dc,
+        sample.as_ptr(),
+        sample.len() as i32,
+        indices.as_mut_ptr(),
+        GGI_MARK_NONEXISTING_GLYPHS,
+    );
+    SelectObject(dc, prev);
+    DeleteObject(f);
+    DeleteDC(dc);
+    actual.eq_ignore_ascii_case(name)
+        && count == sample.len() as u32
+        && !indices.contains(&u16::MAX)
+}
+fn ui_face(size: i32) -> &'static str {
+    static TEXT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    static DISPLAY: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    let text = *TEXT.get_or_init(|| {
+        if unsafe { face_supported(TEXT_FACE) } {
+            TEXT_FACE
+        } else {
+            FALLBACK
+        }
+    });
+    if size < 18 {
+        return text;
+    }
+    DISPLAY.get_or_init(|| {
+        if unsafe { face_supported(DISPLAY_FACE) } {
+            DISPLAY_FACE
+        } else {
+            text
+        }
+    })
+}
+pub unsafe fn font(dpi: i32, size: i32, weight: i32) -> HFONT {
+    create_font(ui_face(size), dpi, size, weight)
 }
 
 // GDI RoundRect uses a binary edge. Rasterise only the rounded corners with
@@ -127,15 +259,6 @@ impl Plate {
     }
 }
 
-const LINE: u32 = 0xdce4ef;
-const INFO: u32 = 0x184da1;
-const WARNING: u32 = 0x89410a;
-const ERROR: u32 = 0xa52b28;
-const SELECTED: u32 = 0xe2edff;
-const TRACK: u32 = 0x456595;
-const REMAINING: u32 = 0x9dccff;
-const SECONDARY: u32 = 0xd1dff8;
-
 unsafe fn fill_rect(dc: HDC, area: RECT, color: u32) {
     let brush = CreateSolidBrush(rgb(color));
     FillRect(dc, &area, brush);
@@ -171,7 +294,14 @@ unsafe fn plan_badge(
     let u = |n| scale(n, d);
     let w = area.right - area.left;
     if w < u(28) || area.bottom <= area.top {
-        text(dc, area, label, face, if dark { WHITE } else { INFO }, 0);
+        text(
+            dc,
+            area,
+            label,
+            face,
+            if dark { WHITE } else { LIGHT.info },
+            0,
+        );
         return;
     }
     let name = wide(label);
@@ -189,7 +319,7 @@ unsafe fn plan_badge(
     };
     let background = if dark {
         0x294e83
-    } else if outside == SELECTED {
+    } else if outside == LIGHT.selected {
         0xd5e4f7
     } else {
         0xeaf2ff
@@ -209,7 +339,7 @@ unsafe fn plan_badge(
         },
         label,
         face,
-        if dark { 0xe5efff } else { INFO },
+        if dark { 0xe5efff } else { LIGHT.info },
         DT_CENTER,
     );
 }
@@ -256,13 +386,13 @@ unsafe fn symbol(dc: HDC, mut rect: RECT, d: i32, glyph: u16, color: u32) -> boo
     found
 }
 
-fn quota_ink(value: f64) -> u32 {
+fn quota_ink(value: f64, p: &Palette) -> u32 {
     if value <= 0. {
-        ERROR
+        p.error
     } else if value <= 20. {
-        WARNING
+        p.warning
     } else {
-        INK
+        p.ink
     }
 }
 
@@ -292,6 +422,7 @@ unsafe fn clip_to_data_row(dc: HDC, row: RECT, body: RECT) -> Option<i32> {
 // Keep the report control's native scrolling, selection, accessible strings,
 // keyboard navigation, resizable column headers and sorting. Only draw pixels.
 pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
+    let p = palette(state.dark);
     let nm = &draw.nmcd;
     match nm.dwDrawStage {
         CDDS_PREPAINT => return CDRF_NOTIFYITEMDRAW as isize,
@@ -329,7 +460,7 @@ pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
     let Some(level) = clip_to_data_row(dc, area, body) else {
         return CDRF_SKIPDEFAULT as isize;
     };
-    let row_bg = if selected { SELECTED } else { WHITE };
+    let row_bg = if selected { p.selected } else { p.panel };
     fill_rect(dc, area, row_bg);
     fill_rect(
         dc,
@@ -337,7 +468,7 @@ pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
             top: area.bottom - 1,
             ..area
         },
-        LINE,
+        p.line,
     );
     let normal = font(d, 14, 400);
     let bold = font(d, 14, 600);
@@ -366,20 +497,20 @@ pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
                 cell,
                 value,
                 if row.active { bold } else { normal },
-                INK,
+                p.ink,
                 0,
             ),
             1 => {
                 let badge_font = font(d, 12, 600);
-                plan_badge(dc, cell, value, badge_font, d, false, row_bg);
+                plan_badge(dc, cell, value, badge_font, d, state.dark, row_bg);
                 DeleteObject(badge_font);
             }
             2 | 3 => {
                 let left = State::limit(row, i - 2);
                 if left < 0. {
-                    text(dc, cell, value, normal, MUTED, DT_CENTER);
+                    text(dc, cell, value, normal, p.muted, DT_CENTER);
                 } else {
-                    let c = quota_ink(left);
+                    let c = quota_ink(left, p);
                     let width = cell.right - cell.left;
                     if width < u(104) {
                         text(dc, cell, value, bold, c, DT_CENTER);
@@ -394,7 +525,21 @@ pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
                             right: x + bar,
                             bottom: y + u(5),
                         };
-                        fill_rect(dc, track, if selected { 0xc3d5ef } else { LINE });
+                        fill_rect(
+                            dc,
+                            track,
+                            if state.dark {
+                                if selected {
+                                    0x3f6189
+                                } else {
+                                    0x3c506b
+                                }
+                            } else if selected {
+                                0xc3d5ef
+                            } else {
+                                p.line
+                            },
+                        );
                         let fill = (left * bar as f64 / 100.).round() as i32;
                         if fill > 0 {
                             fill_rect(
@@ -403,7 +548,15 @@ pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
                                     right: x + fill,
                                     ..track
                                 },
-                                if left <= 20. { 0xb86313 } else { ACCENT },
+                                if left <= 20. {
+                                    if state.dark {
+                                        p.warning
+                                    } else {
+                                        0xb86313
+                                    }
+                                } else {
+                                    p.focus
+                                },
                             );
                         }
                         text(
@@ -423,11 +576,11 @@ pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
             }
             _ => {
                 let (ink, face) = match row.quota {
-                    Err(_) => (ERROR, normal),
-                    Ok(q) if q.blocked => (WARNING, bold),
-                    Ok(_) if row.active => (INFO, bold),
-                    Ok(_) if row.legacy => (WARNING, normal),
-                    _ => (MUTED, normal),
+                    Err(_) => (p.error, normal),
+                    Ok(q) if q.blocked => (p.warning, bold),
+                    Ok(_) if row.active => (p.info, bold),
+                    Ok(_) if row.legacy => (p.warning, normal),
+                    _ => (p.muted, normal),
                 };
                 text(dc, cell, value, face, ink, 0);
             }
@@ -436,7 +589,7 @@ pub unsafe fn list_draw(draw: &NMLVCUSTOMDRAW, state: &State) -> LRESULT {
     DeleteObject(normal);
     DeleteObject(bold);
     if focused {
-        let brush = CreateSolidBrush(rgb(ACCENT));
+        let brush = CreateSolidBrush(rgb(p.focus));
         FrameRect(dc, &area, brush);
         DeleteObject(brush);
     }
@@ -551,14 +704,15 @@ impl Canvas {
         }
     }
     unsafe fn summary(&self, width: i32, l: Layout, state: &State) {
+        let p = palette(state.dark);
         let x = l.pad;
         let end = width - l.pad;
         let top = (l.panel_end + l.panel) / 2 - 50;
         let gap = if width < 930 { 16 } else { 22 };
         Plate {
-            outside: PAGE,
-            edge: HERO,
-            face: HERO,
+            outside: p.page,
+            edge: p.hero,
+            face: p.hero,
         }
         .paint(
             self.dc,
@@ -596,7 +750,7 @@ impl Canvas {
                 face,
                 self.dpi,
                 true,
-                HERO,
+                p.hero,
             );
             DeleteObject(face);
             self.label(
@@ -701,12 +855,13 @@ impl Canvas {
         DeleteObject(font);
     }
     unsafe fn content(&self, width: i32, height: i32, state: &State) {
+        let p = palette(state.dark);
         let l = Layout::new(width, height);
         let left = l.pad;
         let right = width - left;
-        self.fill([0, 0, width + 1, height + 1], PAGE);
-        self.fill([0, 0, width + 1, l.rail], WHITE);
-        self.fill([0, l.rail, width, 1], LINE);
+        self.fill([0, 0, width + 1, height + 1], p.page);
+        self.fill([0, 0, width + 1, l.rail], p.panel);
+        self.fill([0, l.rail, width, 1], p.line);
         if !state.icons.large.is_null() {
             let side = scale(32, self.dpi);
             DrawIconEx(
@@ -726,7 +881,7 @@ impl Canvas {
             "Agent Manager",
             19,
             600,
-            INK,
+            p.ink,
             0,
         );
         let caption = (l.rail + l.panel) / 2;
@@ -735,13 +890,13 @@ impl Canvas {
             "Hạn mức Codex",
             19,
             600,
-            INK,
+            p.ink,
             0,
         );
         let (status, color) = if state.add_wait.is_some() {
-            (state.note.clone(), INFO)
+            (state.note.clone(), p.info)
         } else if state.loading() {
-            ("Đang cập nhật…".to_string(), INFO)
+            ("Đang cập nhật…".to_string(), p.info)
         } else {
             let at = if state.snapshot.checked > 0 {
                 format!("Cập nhật lúc {}", quota::local(state.snapshot.checked))
@@ -749,11 +904,11 @@ impl Canvas {
                 "Chưa có dữ liệu".into()
             };
             if state.stale {
-                (format!("Dữ liệu cũ  ·  {at}"), WARNING)
+                (format!("Dữ liệu cũ  ·  {at}"), p.warning)
             } else if state.demo {
-                (format!("Dữ liệu mẫu  ·  {at}"), MUTED)
+                (format!("Dữ liệu mẫu  ·  {at}"), p.muted)
             } else {
-                (at, MUTED)
+                (at, p.muted)
             }
         };
         self.label(
@@ -770,15 +925,15 @@ impl Canvas {
             &format!("Tài khoản ({})", state.visible.len()),
             18,
             600,
-            INK,
+            p.ink,
             0,
         );
         let search = right - 442;
         let focused = state.search_focus;
         Plate {
-            outside: PAGE,
-            edge: if focused { ACCENT } else { EDGE },
-            face: WHITE,
+            outside: p.page,
+            edge: if focused { p.focus } else { p.edge },
+            face: p.panel,
         }
         .paint(
             self.dc,
@@ -791,7 +946,7 @@ impl Canvas {
             self.rect([search + 8, l.tools - 14, 20, 28]),
             self.dpi,
             0xe721,
-            if focused { ACCENT } else { MUTED },
+            if focused { p.focus } else { p.muted },
         );
         self.fill(
             [
@@ -800,10 +955,10 @@ impl Canvas {
                 right - left + 2,
                 l.footer - l.list + 2,
             ],
-            LINE,
+            p.line,
         );
         if state.visible.is_empty() {
-            self.fill([left, l.list, right - left, l.footer - l.list], WHITE);
+            self.fill([left, l.list, right - left, l.footer - l.list], p.panel);
             let (title, hint) = if state.add_wait.is_some() {
                 (
                     "Đang chờ tài khoản",
@@ -831,7 +986,7 @@ impl Canvas {
                 title,
                 16,
                 600,
-                INK,
+                p.ink,
                 DT_CENTER,
             );
             self.label(
@@ -839,7 +994,7 @@ impl Canvas {
                 hint,
                 14,
                 400,
-                MUTED,
+                p.muted,
                 DT_CENTER,
             );
         }
@@ -857,9 +1012,9 @@ impl Canvas {
             ],
             note,
             if state.stale || state.snapshot.skipped > 0 {
-                WARNING
+                p.warning
             } else {
-                MUTED
+                p.muted
             },
         );
     }
@@ -888,48 +1043,50 @@ unsafe fn paint_button(c: &Canvas, rect: RECT, id: i32, state: u32, label: &str)
     let disabled = state & ODS_DISABLED != 0;
     let pressed = state & ODS_SELECTED != 0;
     let hot = state & ODS_HOTLIGHT != 0;
+    let p = STATE.with_borrow(|s| palette(s.dark));
     let outside = match id {
-        MASK | REFRESH | SAVE | ADD => WHITE,
-        _ => PAGE,
+        MASK | REFRESH | SAVE | ADD => p.panel,
+        _ => p.page,
     };
     let quiet = matches!(id, MASK | REFRESH | USAGE);
     let (face, edge, ink) = if disabled {
         if quiet {
-            (outside, outside, 0x657389)
+            (outside, outside, p.muted)
         } else {
-            (0xeaf0f7, 0xd5dfed, 0x53647a)
+            (p.inactive, p.line, p.muted)
         }
     } else if matches!(id, ADD | SWITCH) {
         let face = if pressed {
-            0x153d80
+            p.primary_press
         } else if hot {
-            0x17499d
+            p.primary_hover
         } else {
-            ACCENT
+            p.primary
         };
         (face, face, WHITE)
-    } else if quiet {
-        let face = if pressed {
-            0xd6e5fb
-        } else if hot {
-            0xe8f0ff
-        } else {
-            outside
-        };
-        (face, face, if id == USAGE { INFO } else { INK })
     } else {
         let face = if pressed {
-            0xddeaff
+            p.press
         } else if hot {
-            0xf2f7ff
+            p.hover
+        } else if quiet {
+            outside
         } else {
-            WHITE
+            p.panel
         };
-        (
-            face,
-            if hot { 0x819bc0 } else { EDGE },
-            if id == DELETE { ERROR } else { INK },
-        )
+        let border = if quiet {
+            face
+        } else if hot {
+            p.focus
+        } else {
+            p.edge
+        };
+        let ink = match id {
+            DELETE => p.error,
+            USAGE => p.info,
+            _ => p.ink,
+        };
+        (face, border, ink)
     };
     let u = |n| scale(n, c.dpi);
     Plate {
@@ -943,7 +1100,7 @@ unsafe fn paint_button(c: &Canvas, rect: RECT, id: i32, state: u32, label: &str)
         InflateRect(&mut ring, -u(2), -u(2));
         Plate {
             outside: face,
-            edge: if ink == WHITE { WHITE } else { ACCENT },
+            edge: if ink == WHITE { WHITE } else { p.focus },
             face,
         }
         .paint(c.dc, ring, u(4), u(2));
@@ -1058,9 +1215,292 @@ pub unsafe fn button(di: &DRAWITEMSTRUCT) {
         DeleteDC(mem);
     }
 }
+// Native EDIT, COMBOBOX and header HWNDs retain keyboard/mouse, accessibility,
+// popup lists, scrolling, sorting and sizing. Customize only their visible
+// surfaces, including WM_PRINT for assistive and diagnostic snapshots.
+pub(super) unsafe extern "system" fn control_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _data: usize,
+) -> LRESULT {
+    let id = id as i32;
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(control_proc), id as usize);
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    let dark = STATE.with_borrow(|s| s.dark);
+    let custom = match id {
+        SEARCH => {
+            dark && matches!(msg, WM_ERASEBKGND | WM_PAINT | WM_PRINT | WM_PRINTCLIENT)
+                && GetFocus() != hwnd
+                && GetWindowTextLengthW(hwnd) == 0
+        }
+        FILTER => true,
+        HEADER => dark,
+        _ => false,
+    };
+    if custom && msg == WM_ERASEBKGND {
+        return 1;
+    }
+    if custom && matches!(msg, WM_PAINT | WM_PRINT | WM_PRINTCLIENT) {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = if msg == WM_PAINT {
+            BeginPaint(hwnd, &mut ps)
+        } else {
+            wp as HDC
+        };
+        if !dc.is_null() {
+            let level = SaveDC(dc);
+            let mut area = RECT::default();
+            GetClientRect(hwnd, &mut area);
+            let d = dpi(hwnd);
+            match id {
+                FILTER => filter_face(hwnd, dc, area, d, palette(dark)),
+                HEADER => column_titles(hwnd, dc, area, d),
+                SEARCH => {
+                    fill_rect(dc, area, DARK.panel);
+                    STATE.with_borrow(|s| {
+                        let hint = if s.masked {
+                            "Tìm theo số hoặc gói…"
+                        } else {
+                            "Tìm theo email hoặc gói…"
+                        };
+                        text(dc, area, hint, s.font, DARK.muted, 0);
+                    });
+                }
+                _ => {}
+            }
+            RestoreDC(dc, level);
+        }
+        if msg == WM_PAINT {
+            EndPaint(hwnd, &ps);
+        }
+        return 0;
+    }
+    let result = DefSubclassProc(hwnd, msg, wp, lp);
+    if matches!(id, SEARCH | FILTER)
+        && matches!(
+            msg,
+            WM_SETFOCUS
+                | WM_KILLFOCUS
+                | CB_SETCURSEL
+                | CB_SHOWDROPDOWN
+                | WM_KEYUP
+                | WM_LBUTTONUP
+                | WM_SETTEXT
+        )
+    {
+        InvalidateRect(hwnd, null(), 0);
+    }
+    result
+}
+unsafe fn filter_face(hwnd: HWND, dc: HDC, r: RECT, d: i32, p: &Palette) {
+    let u = |v| scale(v, d);
+    let dropped = SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    let focus = GetFocus() == hwnd || dropped;
+    Plate {
+        outside: p.page,
+        face: p.panel,
+        edge: if focus { p.focus } else { p.edge },
+    }
+    .paint(dc, r, u(5), u(if focus { 2 } else { 1 }));
+    let selected = SendMessageW(hwnd, CB_GETCURSEL, 0, 0) as usize;
+    if let Some(value) = FILTERS.get(selected) {
+        let f = font(d, 14, 400);
+        text(
+            dc,
+            RECT {
+                left: r.left + u(11),
+                right: r.right - u(32),
+                ..r
+            },
+            value,
+            f,
+            p.ink,
+            0,
+        );
+        DeleteObject(f);
+    }
+    symbol(
+        dc,
+        RECT {
+            left: r.right - u(29),
+            right: r.right - u(9),
+            ..r
+        },
+        d,
+        if dropped { 0xe70e } else { 0xe70d },
+        p.muted,
+    );
+}
+
+unsafe fn column_titles(hwnd: HWND, dc: HDC, area: RECT, d: i32) {
+    let u = |v| scale(v, d);
+    let p = &DARK;
+    fill_rect(dc, area, p.heading);
+    let f = font(d, 14, 600);
+    let (sort, desc) = STATE.with_borrow(|s| (s.sort, s.desc));
+    let mut cursor = POINT::default();
+    GetCursorPos(&mut cursor);
+    ScreenToClient(hwnd, &mut cursor);
+    for (i, title) in TITLES.iter().enumerate() {
+        let mut cell = RECT::default();
+        if SendMessageW(hwnd, HDM_GETITEMRECT, i, (&mut cell as *mut RECT) as isize) == 0
+            || cell.right - cell.left < u(2)
+        {
+            continue;
+        }
+        if PtInRect(&cell, cursor) != 0 {
+            fill_rect(dc, cell, p.hover);
+        }
+        fill_rect(
+            dc,
+            RECT {
+                left: cell.right - 1,
+                ..cell
+            },
+            p.line,
+        );
+        let active = i as i32 == sort;
+        if active && cell.right - cell.left > u(32) {
+            symbol(
+                dc,
+                RECT {
+                    left: cell.right - u(23),
+                    right: cell.right - u(4),
+                    ..cell
+                },
+                d,
+                if desc { 0xe70d } else { 0xe70e },
+                p.focus,
+            );
+            cell.right -= u(18);
+        }
+        text(
+            dc,
+            RECT {
+                left: cell.left + u(7),
+                right: cell.right - u(7),
+                ..cell
+            },
+            title,
+            f,
+            if active { p.info } else { p.muted },
+            if matches!(i, 2 | 3) { DT_CENTER } else { 0 },
+        );
+    }
+    DeleteObject(f);
+    fill_rect(
+        dc,
+        RECT {
+            top: area.bottom - 1,
+            ..area
+        },
+        p.line,
+    );
+}
+
+pub(super) unsafe fn menu_item(di: &DRAWITEMSTRUCT, d: i32) {
+    let id = di.itemData as i32;
+    let label = match id {
+        MENU_BAR => "&Cài đặt",
+        DARK_MODE => "Chế độ tối",
+        STARTUP => "Khởi động cùng Windows",
+        1 => "Mở Agent Manager",
+        2 => "Thoát",
+        _ => return,
+    };
+    let state = di.itemState;
+    let disabled = state & (ODS_GRAYED | ODS_DISABLED) != 0;
+    let highlight = state & (ODS_SELECTED | ODS_HOTLIGHT) != 0 && !disabled;
+    let mut area = di.rcItem;
+    let dc = di.hDC;
+    let ink = if disabled { DARK.muted } else { DARK.ink };
+    fill_rect(dc, area, if highlight { DARK.selected } else { DARK.panel });
+    if state & ODS_CHECKED != 0 {
+        symbol(
+            dc,
+            RECT {
+                right: area.left + scale(30, d),
+                ..area
+            },
+            d,
+            0xe73e,
+            ink,
+        );
+    }
+    let level = SaveDC(dc);
+    let f = font(d, 14, if id == 1 { 600 } else { 400 });
+    SelectObject(dc, f);
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, rgb(ink));
+    if id != MENU_BAR {
+        area.left += scale(32, d);
+    }
+    let style = if id == MENU_BAR { DT_CENTER } else { DT_LEFT }
+        | if state & ODS_NOACCEL != 0 {
+            DT_HIDEPREFIX
+        } else {
+            0
+        };
+    DrawTextW(
+        dc,
+        wide(label).as_ptr(),
+        -1,
+        &mut area,
+        DT_SINGLELINE | DT_VCENTER | style,
+    );
+    RestoreDC(dc, level);
+    DeleteObject(f);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapped_ui_faces_are_real_and_cover_vietnamese() {
+        unsafe {
+            assert!(!face_supported("AgentManager nonexistent font"));
+            for size in [14, 19, 31] {
+                let name = ui_face(size);
+                println!("{size} DIP: {name}");
+                assert!(face_supported(name));
+            }
+        }
+    }
+    #[test]
+    fn text_colors_readable_in_both_modes() {
+        let luminance = |color: u32| {
+            let channel = |shift: u32| {
+                let n = ((color >> shift) & 255) as f64 / 255.;
+                if n <= 0.04045 {
+                    n / 12.92
+                } else {
+                    ((n + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        };
+        let check = |fg, bg| {
+            let ratio = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
+            assert!(ratio.max(1. / ratio) >= 4.5, "{fg:x} on {bg:x}");
+        };
+        for p in [&LIGHT, &DARK] {
+            for ink in [p.ink, p.muted, p.info, p.warning, p.error] {
+                for bg in [p.page, p.panel, p.selected] {
+                    check(ink, bg);
+                }
+            }
+            for bg in [p.primary, p.primary_hover, p.primary_press] {
+                check(WHITE, bg);
+            }
+            check(SECONDARY, p.hero);
+        }
+    }
 
     #[test]
     fn scrolled_row_cannot_paint_blue_pixels_above_column_header() {

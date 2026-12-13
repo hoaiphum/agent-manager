@@ -16,15 +16,11 @@ use windows_sys::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::*,
-            HiDpi::*,
-            Input::KeyboardAndMouse::*,
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW},
-            WindowsAndMessaging::*,
-        },
+        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
+#[path = "appearance.rs"]
+mod appearance;
 #[path = "paint.rs"]
 mod paint;
 const MASK: i32 = 100;
@@ -39,8 +35,25 @@ const DETAILS: i32 = 108;
 const DELETE: i32 = 109;
 const SWITCH: i32 = 110;
 const STARTUP: i32 = 201;
+const DARK_MODE: i32 = 202;
+const MENU_BAR: i32 = 203;
+const HEADER: i32 = 204;
+const FILTERS: [&str; 4] = ["Tất cả", "Đã lưu", "Còn ít (≤ 20%)", "Cần kiểm tra"];
+const TITLES: [&str; 5] = [
+    "Tài khoản",
+    "Gói",
+    "5 giờ còn lại",
+    "7 ngày còn lại",
+    "Trạng thái",
+];
 const SELECTION: u32 = WM_APP + 1;
 const REBUILD: u32 = WM_APP + 2;
+const TRAY_EVENT: u32 = WM_APP + 3;
+const TRAY_OPEN: u32 = WM_APP + 4;
+const TRAY_RETRY: usize = 3;
+const TRAY_ID: u32 = 1;
+const APP_CLASS: windows_sys::core::PCWSTR = w!("AgentManagerRust");
+const REAL_TITLE: windows_sys::core::PCWSTR = w!("Agent Manager | Codex");
 const COMPLETE: usize = 1;
 const CLOCK: usize = 2;
 type Loaded = quota::Result<Snapshot>;
@@ -102,6 +115,8 @@ unsafe fn update_icons(hwnd: HWND, d: i32) {
 }
 
 struct State {
+    dark: bool,
+    dark_brush: HBRUSH,
     demo: bool,
     masked: bool,
     stale: bool,
@@ -117,10 +132,15 @@ struct State {
     font: HFONT,
     icons: Icons,
     search_focus: bool,
+    tray: bool,
+    taskbar_created: u32,
+    opened: bool,
 }
 impl State {
     fn new() -> Self {
         Self {
+            dark: false,
+            dark_brush: null_mut(),
             demo: false,
             masked: false,
             stale: false,
@@ -140,6 +160,9 @@ impl State {
             font: null_mut(),
             icons: Icons::default(),
             search_focus: false,
+            tray: false,
+            taskbar_created: 0,
+            opened: false,
         }
     }
     fn name(&self, row: &Row) -> String {
@@ -319,6 +342,7 @@ unsafe fn add_settings_menu(hwnd: HWND) {
         STARTUP as usize,
         w!("Khởi động cùng Windows"),
     ) == 0
+        || AppendMenuW(config, MF_STRING, DARK_MODE as usize, w!("Chế độ tối")) == 0
         || AppendMenuW(menu, MF_POPUP, config as usize, w!("&Cài đặt")) == 0
     {
         DestroyMenu(config);
@@ -347,7 +371,7 @@ unsafe fn change_startup(hwnd: HWND) {
     update_startup_menu(hwnd);
     match result {
         Ok(true) => {
-            popup(hwnd, "Đã đăng ký khởi động", "Agent Manager sẽ mở khi bạn đăng nhập Windows, nếu mục này được cho phép trong Cài đặt khởi động của Windows.", false);
+            popup(hwnd, "Đã đăng ký khởi động", "Agent Manager sẽ hiện ở khay hệ thống khi bạn đăng nhập Windows, nếu mục này được cho phép trong Cài đặt khởi động của Windows.", false);
         }
         Ok(false) => {
             popup(
@@ -457,7 +481,7 @@ unsafe fn create(hwnd: HWND) {
     );
     SendMessageW(search, EM_SETLIMITTEXT, 256, 0);
     SendMessageW(search, EM_SETMARGINS, 3, 0);
-    for text in ["Tất cả", "Đã lưu", "Còn ít (≤ 20%)", "Cần kiểm tra"] {
+    for text in FILTERS {
         SendDlgItemMessageW(hwnd, FILTER, CB_ADDSTRING, 0, wide(text).as_ptr() as isize);
     }
     SendDlgItemMessageW(hwnd, FILTER, CB_SETCURSEL, 0, 0);
@@ -469,16 +493,7 @@ unsafe fn create(hwnd: HWND) {
         extras as usize,
         extras as isize,
     );
-    for (i, label) in [
-        "Tài khoản",
-        "Gói",
-        "5 giờ còn lại",
-        "7 ngày còn lại",
-        "Trạng thái",
-    ]
-    .iter()
-    .enumerate()
-    {
+    for (i, label) in TITLES.iter().enumerate() {
         let mut title = wide(label);
         let col = LVCOLUMNW {
             mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT,
@@ -498,7 +513,16 @@ unsafe fn create(hwnd: HWND) {
             (&col as *const LVCOLUMNW) as isize,
         );
     }
-    SendMessageW(list, LVM_SETTEXTCOLOR, 0, 0x432817);
+    let header = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
+    for (child, id) in [
+        (header, HEADER),
+        (search, SEARCH),
+        (GetDlgItem(hwnd, FILTER), FILTER),
+    ] {
+        if !child.is_null() {
+            SetWindowSubclass(child, Some(paint::control_proc), id as usize, 0);
+        }
+    }
     ShowWindow(list, SW_HIDE);
     set_fonts(hwnd);
     layout(hwnd);
@@ -1097,6 +1121,7 @@ unsafe fn action(hwnd: HWND, id: i32) {
 unsafe fn command(hwnd: HWND, id: i32) {
     match id{
         STARTUP=>change_startup(hwnd),
+        DARK_MODE=>appearance::toggle(hwnd),
         REFRESH=>start(hwnd,None,""),
         MASK=>{
             let masked=STATE.with_borrow_mut(|s|{s.masked = !s.masked;s.masked});
@@ -1119,12 +1144,133 @@ unsafe fn command(hwnd: HWND, id: i32) {
         _=>()
     }
 }
+fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
+    NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ID,
+        ..Default::default()
+    }
+}
+
+unsafe fn add_tray(hwnd: HWND) {
+    let mut data = tray_data(hwnd);
+    data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
+    data.uCallbackMessage = TRAY_EVENT;
+    data.hIcon = STATE.with_borrow(|s| s.icons.small);
+    if data.hIcon.is_null() {
+        data.hIcon = LoadIconW(GetModuleHandleW(null()), APP_ICON);
+    }
+    for (slot, ch) in data.szTip.iter_mut().zip("Agent Manager".encode_utf16()) {
+        *slot = ch;
+    }
+    let added = Shell_NotifyIconW(NIM_ADD, &data) != 0;
+    STATE.with_borrow_mut(|s| s.tray = added);
+    if added {
+        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &data);
+        KillTimer(hwnd, TRAY_RETRY);
+    } else {
+        // Explorer can load after applications in the Run list.
+        SetTimer(hwnd, TRAY_RETRY, 2000, None);
+    }
+}
+
+unsafe fn reveal(hwnd: HWND) {
+    ShowWindow(
+        hwnd,
+        if IsIconic(hwnd) != 0 {
+            SW_RESTORE
+        } else {
+            SW_SHOW
+        },
+    );
+    SetForegroundWindow(hwnd);
+    let first = STATE.with_borrow_mut(|s| !std::mem::replace(&mut s.opened, true));
+    if first {
+        start(hwnd, None, "");
+    }
+}
+
+unsafe fn tray_menu(hwnd: HWND, anchor: WPARAM) {
+    let menu = CreatePopupMenu();
+    if menu.is_null() {
+        return;
+    }
+    AppendMenuW(menu, MF_STRING, 1, w!("Mở Agent Manager"));
+    AppendMenuW(menu, MF_STRING, 2, w!("Thoát"));
+    if STATE.with_borrow(|s| s.dark) {
+        appearance::style_menu(menu, &[1, 2], true);
+    }
+    SetMenuDefaultItem(menu, 1, 0);
+    let mut point = POINT {
+        x: anchor as i16 as i32,
+        y: (anchor >> 16) as i16 as i32,
+    };
+    if anchor == TRAY_ID as usize || (point.x == -1 && point.y == -1) {
+        GetCursorPos(&mut point);
+    }
+    SetForegroundWindow(hwnd);
+    let selected = TrackPopupMenu(
+        menu,
+        TPM_NONOTIFY | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        point.x,
+        point.y,
+        0,
+        hwnd,
+        null(),
+    );
+    DestroyMenu(menu);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    match selected {
+        1 => reveal(hwnd),
+        2 if STATE.with_borrow(|s| s.changing) => {
+            popup(
+                hwnd,
+                "Đang cập nhật",
+                "Đợi thao tác lưu phiên hoàn tất rồi thoát.",
+                false,
+            );
+        }
+        2 => {
+            DestroyWindow(hwnd);
+        }
+        _ => (),
+    }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => STATE.with_borrow(|s| paint::draw(hwnd, s)),
         WM_ERASEBKGND => return 1,
+        WM_MENUCHAR if lp as HMENU == GetMenu(hwnd) && matches!(wp & 0xffff, 67 | 99) => {
+            return (MNC_EXECUTE << 16) as isize
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX if STATE.with_borrow(|s| s.dark) => {
+            let p = paint::palette(true);
+            let dc = wp as HDC;
+            SetTextColor(dc, paint::rgb(p.ink));
+            SetBkColor(dc, paint::rgb(p.panel));
+            return STATE.with_borrow(|s| s.dark_brush as isize);
+        }
+        WM_MEASUREITEM if lp != 0 && wp == 0 => {
+            let measure = &mut *(lp as *mut MEASUREITEMSTRUCT);
+            if measure.CtlType != ODT_MENU {
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            let bar = measure.itemData == MENU_BAR as usize;
+            let d = dpi(hwnd);
+            measure.itemWidth = scale(if bar { 70 } else { 214 }, d) as u32;
+            measure.itemHeight = scale(if bar { 23 } else { 30 }, d) as u32;
+            return 1;
+        }
         WM_DRAWITEM if lp != 0 => {
-            paint::button(&*(lp as *const DRAWITEMSTRUCT));
+            let item = &*(lp as *const DRAWITEMSTRUCT);
+            if item.CtlType == ODT_MENU {
+                paint::menu_item(item, dpi(hwnd));
+            } else {
+                paint::button(item);
+            }
             return 1;
         }
         WM_GETMINMAXINFO if lp != 0 => {
@@ -1157,6 +1303,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             );
             set_fonts(hwnd);
             layout(hwnd);
+        }
+        WM_TIMER if wp == TRAY_RETRY => add_tray(hwnd),
+        TRAY_OPEN => reveal(hwnd),
+        TRAY_EVENT => match (lp & 0xffff) as u32 {
+            WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_SELECT => reveal(hwnd),
+            n if n == (NIN_SELECT | 1) => reveal(hwnd),
+            WM_CONTEXTMENU | WM_RBUTTONUP => tray_menu(hwnd, wp),
+            _ => {}
+        },
+        message if message != 0 && STATE.with_borrow(|s| s.taskbar_created == message) => {
+            add_tray(hwnd)
         }
         WM_TIMER if wp == COMPLETE => poll(hwnd),
         WM_TIMER if wp == CLOCK => {
@@ -1217,7 +1374,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 false,
             );
         }
+        WM_CLOSE if STATE.with_borrow(|s| s.tray) => {
+            ShowWindow(hwnd, SW_HIDE);
+        }
         WM_DESTROY => {
+            KillTimer(hwnd, TRAY_RETRY);
+            if STATE.with_borrow(|s| s.tray) {
+                Shell_NotifyIconW(NIM_DELETE, &tray_data(hwnd));
+            }
             PostQuitMessage(0);
         }
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
@@ -1225,8 +1389,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     0
 }
 
-pub fn run(demo: bool) {
+pub fn run(demo: bool, background: bool) {
     unsafe {
+        if !demo {
+            let existing = FindWindowW(APP_CLASS, REAL_TITLE);
+            if !existing.is_null() {
+                if !background {
+                    PostMessageW(existing, TRAY_OPEN, 0, 0);
+                }
+                return;
+            }
+        }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -1239,12 +1412,15 @@ pub fn run(demo: bool) {
             hInstance: instance,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             hIcon: LoadIconW(instance, APP_ICON),
-            lpszClassName: w!("AgentManagerRust"),
+            lpszClassName: APP_CLASS,
             ..Default::default()
         };
         RegisterClassW(&class);
         STATE.with_borrow_mut(|s| {
             s.demo = demo;
+            s.dark = appearance::initial(demo);
+            s.dark_brush = CreateSolidBrush(paint::rgb(paint::palette(true).panel));
+            s.taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
             if demo {
                 s.snapshot = Snapshot::demo();
             }
@@ -1252,7 +1428,7 @@ pub fn run(demo: bool) {
         let title = if demo {
             w!("Agent Manager | Dữ liệu mẫu")
         } else {
-            w!("Agent Manager | Codex")
+            REAL_TITLE
         };
         let d = GetDpiForSystem() as i32;
         let width = scale(1080, d).min(GetSystemMetrics(SM_CXSCREEN) - 36);
@@ -1282,9 +1458,12 @@ pub fn run(demo: bool) {
         }
         add_settings_menu(hwnd);
         create(hwnd);
-        start(hwnd, None, "");
-        ShowWindow(hwnd, SW_SHOWNORMAL);
-        UpdateWindow(hwnd);
+        appearance::apply(hwnd);
+        add_tray(hwnd);
+        if !background {
+            reveal(hwnd);
+            UpdateWindow(hwnd);
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_KEYDOWN {
@@ -1309,6 +1488,9 @@ pub fn run(demo: bool) {
             }
         }
         STATE.with_borrow(|s| {
+            if !s.dark_brush.is_null() {
+                DeleteObject(s.dark_brush);
+            }
             if !s.font.is_null() {
                 DeleteObject(s.font);
             }
